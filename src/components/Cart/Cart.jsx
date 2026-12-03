@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { updateCartQuantity, deleteCartItem } from '../../apiAdapters';
+import { productSizeLabels } from '../../utils';
 
 import { Oval } from 'react-loader-spinner';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -27,12 +28,6 @@ function Cart({
     : 0;
 
   const dollarTotal = `$${total.toFixed(2)}`;
-
-  const sizeDict = {
-    S: 'Small',
-    M: 'Medium',
-    L: 'Large',
-  };
 
   async function handleQuantityChangeSubmit(evt, itemId) {
     try {
@@ -258,7 +253,7 @@ function Cart({
                         <div className="cart-item-information">
                           <h3 className="cart-title">{item.product_name}</h3>
                           <p className="other-product-info">
-                            Product Size: {sizeDict[item.product_size]}
+                            Product Size: {productSizeLabels[item.product_size] ?? item.product_size}
                           </p>
                           <p className="other-product-info">
                             Product Fragrance: {item.product_fragrance}

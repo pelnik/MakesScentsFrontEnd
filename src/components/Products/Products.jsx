@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { AddShoppingCart, ExpandLess, ExpandMore } from '@mui/icons-material';
 
 import {
@@ -10,8 +10,12 @@ import {
   updateCartQuantity,
 } from '../../apiAdapters';
 import { CategoryFilter } from '..';
+import { productSizeLabels } from '../../utils';
 
 import { Oval } from 'react-loader-spinner';
+
+const sizeOrder = Object.keys(productSizeLabels);
+const initialCartInput = { show: false, amount: 1, error: '' };
 
 function Products({
   token,
@@ -24,23 +28,21 @@ function Products({
 }) {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [selectedFilter, setSelectedFilter] = useState([]);
+  const [selectedCategories, setSelectedCategories] = useState([]);
+  const [selectedSizes, setSelectedSizes] = useState([]);
+  const [selectedVariants, setSelectedVariants] = useState({});
   const [showCategory, setShowCategory] = useState(false);
   const [showSize, setShowSize] = useState(false);
-  const [showCart, setShowCart] = useState(initializeShowCart(products));
+  const [cartInputs, setCartInputs] = useState({});
+  const [pendingProductId, setPendingProductId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [lowerSearchTerm, setLowerSearchTerm] = useState('');
   const navigate = useNavigate();
 
   async function getAllProductsPage() {
     try {
       const result = await getAllProducts();
-      if (result.success) {
-        const showCartResult = initializeShowCart(result.products);
-
+      if (result?.success) {
         setProducts(result.products);
-        setShowCart(showCartResult);
-        return result;
       }
     } catch (error) {
       console.log(error);
@@ -50,190 +52,75 @@ function Products({
   async function removeProduct(product_id) {
     try {
       const result = await deleteProduct(token, product_id);
-      if (result.success) {
-        const productsCopy = [...products].filter((n, idx) => {
-          return n.id !== product_id;
-        });
-
-        setShowCart(removeShowCart(product_id));
-        setProducts(productsCopy);
+      if (result?.success) {
+        setProducts((current) =>
+          current.filter((product) => product.id !== product_id)
+        );
       }
     } catch (error) {
       console.log(error);
     }
   }
 
-  async function handleShoppingCartClick(evt, product_id) {
-    setShowCart({
-      ...showCart,
-      [product_id]: {
-        ...showCart[product_id],
-        show: !showCart[product_id].show,
-      },
-    });
+  function updateCartInput(productId, changes) {
+    setCartInputs((current) => ({
+      ...current,
+      [productId]: { ...initialCartInput, ...current[productId], ...changes },
+    }));
   }
 
-  function initializeShowCart(products) {
-    const newShowCart = {};
+  async function handleCartInputSubmit(event, product) {
+    event.preventDefault();
+    if (pendingProductId !== null || !cart?.items) return;
 
-    products.forEach((product) => {
-      newShowCart[product.id] = {
-        show: false,
-        amountToAdd: 1,
-        error: '',
-        loading: false,
-      };
-    });
+    const amount = Number(cartInputs[product.id]?.amount ?? 1);
+    const existingItem = cart.items.find(
+      (item) => item.product_id === product.id
+    );
+    const available = product.inventory - (existingItem?.quantity ?? 0);
 
-    return newShowCart;
-  }
-
-  function removeShowCart(productId) {
-    const showCartCopy = { ...showCart };
-
-    delete showCartCopy.productId;
-
-    return showCartCopy;
-  }
-
-  function handleCartInputChange(evt, productId, productInventory) {
-    const numEvtValue = Number(evt.target.value);
-    if (numEvtValue > 0) {
-      if (numEvtValue <= productInventory) {
-        setShowCart({
-          ...showCart,
-          [productId]: {
-            ...showCart[productId],
-            amountToAdd: numEvtValue,
-            error: '',
-          },
-        });
-      } else {
-        setShowCart({
-          ...showCart,
-          [productId]: {
-            ...showCart[productId],
-            error: `Max quantity available is ${productInventory}.`,
-          },
-        });
-      }
-    } else {
-      setShowCart({
-        ...showCart,
-        [productId]: {
-          ...showCart[productId],
-          error: 'Value must be greater than 1',
-        },
-      });
+    if (!Number.isInteger(amount) || amount < 1) {
+      updateCartInput(product.id, { error: 'Enter a whole quantity of at least 1.' });
+      return;
     }
-  }
+    if (amount > available) {
+      updateCartInput(product.id, {
+        error:
+          available > 0
+            ? `You can add up to ${available} more of this size.`
+            : 'Your cart already contains all available stock for this size.',
+      });
+      return;
+    }
 
-  async function handleCartInputSubmit(evt, productId, productInventory) {
+    setPendingProductId(product.id);
+    updateCartInput(product.id, { error: '' });
     try {
-      if (
-        showCart[productId].amountToAdd < 1 ||
-        typeof showCart[productId].amountToAdd !== 'number'
-      ) {
-        setShowCart({
-          ...showCart,
-          [productId]: {
-            ...showCart[productId],
-            error: 'Quantity cannot be less than 1',
-          },
-        });
-      } else if (showCart[productId].amountToAdd > productInventory) {
-        setShowCart({
-          ...showCart,
-          [productId]: {
-            ...showCart[productId],
-            error: `Max quantity available is ${productInventory}.`,
-          },
-        });
-      } else {
-        const cartItem = cart.items.find((item) => {
-          return item.product_id === productId;
-        });
-
-        if (!cartItem) {
-          setShowCart({
-            ...showCart,
-            [productId]: {
-              ...showCart[productId],
-              loading: true,
-            },
-          });
-
-          const result = await addCartItem(
+      const result = existingItem
+        ? await updateCartQuantity(
             token,
-            productId,
-            showCart[productId].amountToAdd
-          );
+            existingItem.id,
+            existingItem.quantity + amount
+          )
+        : await addCartItem(token, product.id, amount);
 
-          if (result.success) {
-            const cartResult = await getCart(token);
-            setShowCart({
-              ...showCart,
-              [productId]: {
-                ...showCart[productId],
-                amountToAdd: 1,
-                show: false,
-                error: '',
-                loading: false,
-              },
-            });
-            setCart(cartResult);
-          } else {
-            setShowCart({
-              ...showCart,
-              [productId]: {
-                ...showCart[productId],
-                error: 'Error updating cart',
-                loading: false,
-              },
-            });
-          }
-        } else {
-          setShowCart({
-            ...showCart,
-            [productId]: {
-              ...showCart[productId],
-              loading: true,
-            },
-          });
-
-          const result = await updateCartQuantity(
-            token,
-            cartItem.id,
-            cartItem.quantity + showCart[productId].amountToAdd
-          );
-
-          if (result.success) {
-            const cartResult = await getCart(token);
-            setShowCart({
-              ...showCart,
-              [productId]: {
-                ...showCart[productId],
-                amountToAdd: 1,
-                show: false,
-                error: '',
-                loading: false,
-              },
-            });
-            setCart(cartResult);
-          } else {
-            setShowCart({
-              ...showCart,
-              [productId]: {
-                ...showCart[productId],
-                error: 'Error updating cart',
-                loading: false,
-              },
-            });
-          }
-        }
+      if (!result?.success) {
+        updateCartInput(product.id, { error: 'Error updating cart.' });
+        return;
       }
-    } catch (err) {
-      console.log(err);
+
+      const updatedCart = await getCart(token);
+      if (!updatedCart?.items) {
+        setCart({});
+        updateCartInput(product.id, {
+          error: 'Item added. Reload the page to refresh your cart.',
+        });
+        return;
+      }
+      setCart(updatedCart);
+      updateCartInput(product.id, initialCartInput);
+    } finally {
+      setPendingProductId(null);
     }
   }
 
@@ -250,76 +137,50 @@ function Products({
     }
   }
 
-  const filterHandler = (evt) => {
-    if (evt.target.checked) {
-      setSelectedFilter([...selectedFilter, evt.target.id]);
-    } else {
-      setSelectedFilter(
-        selectedFilter.filter((filterId) => filterId !== evt.target.id)
-      );
-    }
-  };
-
-  const filteredProducts = products.filter((product) => {
-    return selectedFilter.length > 0
-      ? selectedFilter.some((filter) => {
-          if (isNaN(filter)) {
-            return product.size === filter;
-          } else {
-            return product.category_id === Number(filter);
-          }
-        })
-      : products;
-  });
-
-  function productMatches(product, text) {
-    if (
-      product.name.toLowerCase().includes(text) ||
-      product.size.toLowerCase().includes(text) ||
-      product.description.toLowerCase().includes(text) ||
-      product.fragrance.toLowerCase().includes(text) ||
-      product.color.toLowerCase().includes(text)
-    ) {
-      return true;
-    } else {
-      return false;
-    }
+  function toggleFilter(setFilter, value, checked) {
+    setFilter((current) =>
+      checked ? [...current, value] : current.filter((item) => item !== value)
+    );
   }
 
-  const searchedProducts = products.filter((product) =>
-    productMatches(product, lowerSearchTerm)
-  );
-  const searchedDisplay = searchTerm.length ? searchedProducts : products;
-
-  const searchHandle = (e) => {
-    setSearchTerm(e.target.value);
-    setLowerSearchTerm(e.target.value.toLowerCase());
-  };
-
-  const bothFilter = searchedProducts.filter((product) => {
-    return selectedFilter.length > 0
-      ? selectedFilter.some((filter) => {
-          return product.category_id === Number(filter);
-        })
-      : products;
-  });
-
-  const productsList =
-    searchTerm.length && selectedFilter.length
-      ? bothFilter
-      : !searchTerm.length && selectedFilter.length
-      ? filteredProducts
-      : searchTerm.length && !selectedFilter.length
-      ? searchedDisplay
-      : products;
-
-  const oneSize = (size) => {
-    if (size === 'N') {
-      return 'One Size';
-    } else {
-      return size;
+  const search = searchTerm.trim().toLowerCase();
+  const productGroups = new Map();
+  for (const product of products) {
+    if (
+      selectedCategories.length &&
+      !selectedCategories.includes(product.category_id)
+    ) {
+      continue;
     }
-  };
+    if (selectedSizes.length && !selectedSizes.includes(product.size)) continue;
+
+    const searchableFields = [
+      product.name,
+      product.size,
+      productSizeLabels[product.size],
+      product.description,
+      product.fragrance,
+      product.color,
+    ];
+    if (
+      !searchableFields.some((field) => field?.toLowerCase().includes(search))
+    ) {
+      continue;
+    }
+
+    const groupKey = JSON.stringify([product.category_id, product.name]);
+    if (!productGroups.has(groupKey)) productGroups.set(groupKey, []);
+    productGroups.get(groupKey).push(product);
+  }
+
+  const listings = Array.from(productGroups, ([groupKey, sizes]) => {
+    sizes.sort((a, b) => sizeOrder.indexOf(a.size) - sizeOrder.indexOf(b.size));
+    const product =
+      sizes.find(({ id }) => id === selectedVariants[groupKey]) ??
+      sizes.find(({ inventory }) => inventory > 0) ??
+      sizes[0];
+    return { groupKey, product, sizes };
+  });
 
   useEffect(() => {
     getAllProductsPage();
@@ -339,7 +200,7 @@ function Products({
             type="text"
             placeholder="Search for Product"
             value={searchTerm}
-            onChange={searchHandle}
+            onChange={(event) => setSearchTerm(event.target.value)}
           />
         </div>
         {user.is_admin ? (
@@ -360,6 +221,8 @@ function Products({
           <div className="category-container">
             Category
             <button
+              aria-label="Filter by category"
+              aria-expanded={showCategory}
               onClick={() => {
                 setShowCategory(!showCategory);
               }}
@@ -373,25 +236,27 @@ function Products({
           </div>
           {showCategory ? (
             <ul className="category-list">
-              {categories.map((category, idx) => {
-                return (
-                  <li key={`category${idx}`}>
+              {categories.map((category) => (
+                <li key={category.id}>
+                  <label>
                     <input
                       type="checkbox"
-                      id={category.id}
-                      name={category.category_name}
-                      value={category.category_name}
-                      onChange={filterHandler}
+                      checked={selectedCategories.includes(category.id)}
+                      onChange={(event) =>
+                        toggleFilter(setSelectedCategories, category.id, event.target.checked)
+                      }
                     />
-                    <label htmlFor="category">{category.category_name}</label>
-                  </li>
-                );
-              })}
+                    {category.category_name}
+                  </label>
+                </li>
+              ))}
             </ul>
           ) : null}
           <div className="size-container">
             Size
             <button
+              aria-label="Filter by size"
+              aria-expanded={showSize}
               onClick={() => {
                 setShowSize(!showSize);
               }}
@@ -405,168 +270,127 @@ function Products({
           </div>
           {showSize ? (
             <ul className="size-list">
-              <li>
-                <input
-                  type="checkbox"
-                  name="S"
-                  id="S"
-                  onChange={filterHandler}
-                />
-                <label>S</label>
-              </li>
-              <li>
-                <input
-                  type="checkbox"
-                  name="M"
-                  id="M"
-                  onChange={filterHandler}
-                />
-                <label>M</label>
-              </li>
-              <li>
-                <input
-                  type="checkbox"
-                  name="L"
-                  id="L"
-                  onChange={filterHandler}
-                />
-                <label>L</label>
-              </li>
-              <li>
-                <input
-                  type="checkbox"
-                  name="One Size"
-                  id="N"
-                  onChange={filterHandler}
-                />
-                <label>One Size</label>
-              </li>
+              {sizeOrder.map((size) => (
+                <li key={size}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={selectedSizes.includes(size)}
+                      onChange={(event) => toggleFilter(setSelectedSizes, size, event.target.checked)}
+                    />
+                    {productSizeLabels[size]}
+                  </label>
+                </li>
+              ))}
             </ul>
           ) : null}
           <div>
-            <p>Showing {productsList.length} results</p>
+            <p>Showing {listings.length} results</p>
           </div>
         </div>
         <div id="products-list">
-          {productsList.length ? (
-            productsList.map((product, idx) => {
+          {listings.length ? (
+            listings.map(({ groupKey, product, sizes }) => {
+              const cartInput = cartInputs[product.id] ?? initialCartInput;
+              const isAdding = pendingProductId === product.id;
               return (
-                <div id="products-container" key={`products${idx}`}>
-                  <div
-                    className="product-detail"
-                    onClick={() => {
-                      setSelectedProduct({ product_id: product.id });
-                      navigate(`/products/${product.id}`);
-                    }}
-                  >
+                <div className="products-container" key={groupKey}>
+                  <Link className="product-detail" to={`/products/${product.id}`}>
                     <div className="product-image-box">
-                      {product.inventory === 0 ? (
-                        <span id="sold-out-icon">SOLD OUT</span>
+                      {product.inventory <= 0 ? (
+                        <span className="sold-out-icon">SOLD OUT</span>
                       ) : null}
                       <img
                         src={product.pic_url}
-                        id="product-pic"
-                        alt="pic of candle product"
+                        className="product-pic"
+                        alt={product.name}
                       />
                     </div>
                     <div className="product-text-detail">
                       <h4>{product.name}</h4>
-                      <h5>Size: {oneSize(product.size)}</h5>
-                      <h3 className="important-product-detail">
-                        {product.price}
-                      </h3>
                     </div>
+                  </Link>
+                  <div className="product-size-and-price">
+                    {sizes.length > 1 ? (
+                      <label>
+                        Size
+                        <select
+                          aria-label={`Size for ${product.name}`}
+                          value={product.id}
+                          disabled={isAdding}
+                          onChange={(event) => {
+                            const variantId = Number(event.target.value);
+                            setSelectedVariants((current) => ({
+                              ...current,
+                              [groupKey]: variantId,
+                            }));
+                          }}
+                        >
+                          {sizes.map((variant) => (
+                            <option key={variant.id} value={variant.id}>
+                              {productSizeLabels[variant.size] ?? variant.size}
+                              {variant.inventory <= 0 ? ' (Sold out)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : (
+                      <h5>Size: {productSizeLabels[product.size] ?? product.size}</h5>
+                    )}
+                    <h3 className="important-product-detail">{product.price}</h3>
                   </div>
-                  {product.inventory !== 0 && token ? (
+                  {product.inventory > 0 && token ? (
                     <div className="add-cart-container loader-container">
                       <div className="add-shopping-cart-icon-container">
-                        <AddShoppingCart
-                          className={
-                            showCart[product.id].loading
-                              ? 'add-shopping-cart-icon fade-loader'
-                              : 'add-shopping-cart-icon'
-                          }
-                          onClick={(evt) => {
-                            showCart[product.id].loading
-                              ? null
-                              : handleShoppingCartClick(evt, product.id);
-                          }}
-                        />
-                        {showCart[product.id].show ? (
-                          <p
-                            className={
-                              showCart[product.id].loading
-                                ? 'fade-loader'
-                                : null
-                            }
-                          >
-                            How many to add?
-                          </p>
-                        ) : null}
+                        <button
+                          type="button"
+                          className="product-cart-toggle"
+                          aria-label={`Add ${product.name} to cart`}
+                          aria-expanded={cartInput.show}
+                          disabled={isAdding}
+                          onClick={() => updateCartInput(product.id, { show: !cartInput.show })}
+                        >
+                          <AddShoppingCart className="add-shopping-cart-icon" />
+                        </button>
+                        {cartInput.show ? <p>How many to add?</p> : null}
                       </div>
-                      {showCart[product.id].show ? (
-                        <div
-                          className={
-                            showCart[product.id].loading
-                              ? 'fade-loader show-cart-input'
-                              : 'show-cart-input'
-                          }
+                      {cartInput.show ? (
+                        <form
+                          className="show-cart-input"
+                          onSubmit={(event) => handleCartInputSubmit(event, product)}
                         >
                           <input
-                            className={
-                              showCart[product.id].loading
-                                ? 'fade-loader'
-                                : null
-                            }
-                            onChange={(evt) => {
-                              showCart[product.id].loading
-                                ? null
-                                : handleCartInputChange(
-                                    evt,
-                                    product.id,
-                                    product.inventory
-                                  );
-                            }}
+                            aria-label="Quantity"
                             type="number"
-                            value={showCart[product.id].amountToAdd}
+                            min="1"
+                            step="1"
+                            required
+                            value={cartInput.amount}
+                            disabled={isAdding}
+                            onChange={(event) =>
+                              updateCartInput(product.id, { amount: event.target.value, error: '' })
+                            }
                           />
                           <button
                             type="submit"
-                            className={
-                              showCart[product.id].loading
-                                ? 'fade-loader cart-button'
-                                : 'cart-button'
-                            }
-                            onClick={(evt) => {
-                              showCart[product.id].loading
-                                ? null
-                                : handleCartInputSubmit(
-                                    evt,
-                                    product.id,
-                                    product.inventory
-                                  );
-                            }}
+                            className="cart-button"
+                            disabled={pendingProductId !== null || !cart?.items}
                           >
                             Add
                           </button>
-                        </div>
+                        </form>
                       ) : null}
-                      {showCart[product.id].error ? (
-                        <p className="cart-warning">
-                          {showCart[product.id].error}
-                        </p>
+                      {cartInput.error ? (
+                        <p className="cart-warning" role="alert">{cartInput.error}</p>
                       ) : null}
-                      {showCart[product.id].loading ? (
+                      {isAdding ? (
                         <div className="spinner-container">
                           <Oval
                             className="loading-spinner"
-                            height={'2em'}
-                            width={'2em'}
+                            height="2em"
+                            width="2em"
                             color="#db7c5a"
-                            wrapperStyle={{}}
-                            wrapperClass=""
-                            visible={true}
-                            ariaLabel="oval-loading"
+                            ariaLabel="Adding to cart"
                             secondaryColor="#db7c5a"
                             strokeWidth={20}
                             strokeWidthSecondary={20}
