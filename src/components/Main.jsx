@@ -208,7 +208,6 @@ const Main = () => {
             path="/products/:product_id"
             element={
               <SingleProduct
-                selectedProduct={selectedProduct}
                 token={token}
                 cart={cart}
                 setCart={setCart}

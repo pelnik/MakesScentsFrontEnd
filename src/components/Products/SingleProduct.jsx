@@ -1,15 +1,18 @@
 import React, { useState, useEffect } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   getSingleProduct,
   getAllCategories,
   addCartItem,
   updateCartQuantity,
 } from '../../apiAdapters';
+import { productSizeLabels } from '../../utils';
 
 import AddShoppingCartIcon from '@mui/icons-material/AddShoppingCart';
 import { Oval } from 'react-loader-spinner';
 
-function SingleProduct({ selectedProduct, token, cart, setCart, getCart }) {
+function SingleProduct({ token, cart, setCart, getCart }) {
+  const { product_id } = useParams();
   const [product, setProduct] = useState([]);
   const [categories, setCategories] = useState([]);
   const [cartStatus, setCartStatus] = useState({
@@ -18,19 +21,6 @@ function SingleProduct({ selectedProduct, token, cart, setCart, getCart }) {
     error: '',
     cartLoading: false,
   });
-  const product_id = selectedProduct.product_id;
-
-  async function getSingleProductPage() {
-    try {
-      const result = await getSingleProduct(product_id);
-      if (result.success) {
-        setProduct(result.product);
-        return result;
-      }
-    } catch (error) {
-      console.log(error);
-    }
-  }
 
   async function getAllCategoryFilter() {
     try {
@@ -161,18 +151,19 @@ function SingleProduct({ selectedProduct, token, cart, setCart, getCart }) {
     return pair.length > 0 ? pair[0].category_name : null;
   };
 
-  const oneSize = (size) => {
-    if (size === 'N') {
-      return 'One Size';
-    } else {
-      return size;
-    }
-  };
-
   useEffect(() => {
-    getSingleProductPage();
     getAllCategoryFilter();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    getSingleProduct(product_id).then((result) => {
+      if (active && result?.success) setProduct(result.product);
+    });
+    return () => {
+      active = false;
+    };
+  }, [product_id]);
 
   return (
     <div id="single-product-page">
@@ -186,7 +177,7 @@ function SingleProduct({ selectedProduct, token, cart, setCart, getCart }) {
               {product.name}
             </h2>
             <p id="product-description">{product.description}</p>
-            <h4>Size: {oneSize(product.size)}</h4>
+            <h4>Size: {productSizeLabels[product.size] ?? product.size}</h4>
             <h3 className="important-product-detail" id="product-price">
               {product.price}
             </h3>
